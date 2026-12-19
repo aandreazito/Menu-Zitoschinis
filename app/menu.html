@@ -296,6 +296,7 @@ const Store = {
       const sub = (name, map) => db.collection(name).onSnapshot(snap => {
         map.clear(); snap.docs.forEach(d => map.set(d.id, d.data()));
         clearTimeout(timer); this.ready = true; this.stale = !!snap.metadata.fromCache && !navigator.onLine; this.onChange();
+        if (name === "weeks") this.publishToday();
       }, e => { clearTimeout(timer); this.ready = true; if (e && e.code === "permission-denied") { this.denied = true; this.canWrite = false; } else this.stale = true; this.onChange(); });
       sub("weeks", this.weeks); sub("recipes", this.recipes);
     } else if (db) {
@@ -369,12 +370,41 @@ const Store = {
     if (e && e.code === "invalid_argument") this.canWrite = false;
     return e && e.code === "quota_exceeded" ? "archivio pieno" : "riprova tra poco";
   },
+  /* Il menu di oggi in un documento pubblico di sola lettura (pubblico/menu), per il widget.
+     Solo i piatti: niente note, niente nomi, niente pasti fuori casa. Scrive solo se cambia. */
+  publishToday() {
+    if (this.mode !== "firebase" || !this.user) return;
+    const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+    const now = new Date();
+    const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+    const w = this.weeks.get(iso(mon));
+    const pasto = m => {
+      if (!m) return null;
+      if (m.split) {
+        const v = [m.az, m.at].filter(p => p && p.t && !p.x).map(p => p.t);
+        return v.length ? [...new Set(v)].join(" / ") : null;
+      }
+      return m.t && !m.x ? m.t : null;
+    };
+    const days = w ? w.days.map((g, i) => {
+      const day = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i);
+      return { date: iso(day), c: pasto(g.c), p: pasto(g.p), d: pasto(g.d) };
+    }) : [];
+    const payload = { weekId: mon && iso(mon), days };
+    const key = JSON.stringify(payload);
+    if (key === this._lastPub) return;
+    this._lastPub = key;
+    this._write("pubblico/menu", () => this.db.doc("pubblico/menu").set({
+      json: JSON.stringify({ ...payload, updatedAt: now.toISOString() })
+    })).catch(() => { this._lastPub = null; });
+  },
   async saveWeek(w) {
     const doc = clone(w); doc.updatedAt = new Date().toISOString();
     this.weeks.set(w.id, doc);
     if (this.shared) {
       try { await this._write("weeks/" + w.id, () => this.db.doc("weeks/" + w.id).set(doc)); }
       catch (e) { toast("Non salvato: " + this._err(e)); throw e; }
+      this.publishToday();
     } else { ls.set("mz.weeks", Object.fromEntries(this.weeks)); }
     this.onChange();
   },
