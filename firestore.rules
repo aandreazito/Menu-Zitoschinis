@@ -8,6 +8,11 @@ service cloud.firestore {
         && request.auth.token.email_verified == true
         && request.auth.token.email in ['andreazito11@gmail.com', 'alicetod@hotmail.it'];
     }
+    // Unico documento leggibile da tutti: il menu di oggi, per il widget (solo piatti, nessuna nota).
+    match /pubblico/menu {
+      allow read: if true;
+      allow write: if famiglia();
+    }
     match /{document=**} {
       allow read, write: if famiglia();
     }
